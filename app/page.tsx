@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 
 type Message = { role: "user" | "assistant"; content: string };
 
-const BUSINESS_NAME = "Walker Custom Woodworking";
+const BUSINESS_NAME = "Quiet Works Woodworking";
 
 const GREETING =
   `Hi — I'm helping ${BUSINESS_NAME} with quotes for custom pieces. ` +
@@ -17,10 +17,15 @@ export default function Home() {
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
+
+  useEffect(() => {
+    if (!loading && !complete) inputRef.current?.focus();
+  }, [loading, complete]);
 
   async function send() {
     const text = input.trim();
@@ -106,6 +111,7 @@ export default function Home() {
         <div className="border-t border-stone-200 bg-stone-50 px-3 py-3 sm:px-5 sm:py-4">
           <div className="flex items-end gap-2">
             <textarea
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={onKeyDown}
