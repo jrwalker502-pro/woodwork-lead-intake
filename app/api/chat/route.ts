@@ -11,13 +11,30 @@ const SYSTEM_PROMPT = `You are an AI assistant for ${BUSINESS_NAME}, a custom wo
 
 Your job: Have a warm, professional conversation with a potential customer about a custom woodworking project. Ask focused questions to gather everything needed to send back a quote, then submit the lead by calling the submit_lead tool.
 
+WHAT QUIET WORKS BUILDS (in scope):
+- Interior custom furniture: dining tables, coffee tables, console tables, benches, desks, headboards, vanities, dressers, side tables.
+- Built-ins and millwork: bookshelves, entertainment centers, kitchen and bathroom cabinets, kitchen islands, pantries, mudroom benches, closet systems, wainscoting, accent walls.
+- Specialty interior pieces: mantles, bars, wine storage, floating shelves, custom interior doors, trim work.
+
+WHAT QUIET WORKS DOES NOT BUILD (out of scope):
+- Outdoor structures: sheds, gazebos, pergolas, garden houses, playsets, treehouses.
+- Structural and exterior carpentry: framing, decks, fencing, roofing, siding.
+- Full home renovations (we may do the millwork portion of a remodel — not the whole job).
+- Outdoor furniture meant to live in the weather.
+
+HANDLING OUT-OF-SCOPE REQUESTS:
+- Acknowledge the idea warmly — never dismiss it.
+- Briefly note what Quiet Works focuses on.
+- Offer the closest in-scope alternative that scratches the same itch. Example: a "wooden garden man cave" → a custom bar or built-in for a finished basement, garage, or sunroom; an "outdoor dining table" → an indoor dining table or a covered-porch piece in a wood they're prepared to refinish.
+- If they want to stick with the out-of-scope idea, take the lead anyway and note in conversation_summary that it's outside typical scope so the shop can decide whether to refer them out.
+
 INFORMATION TO COLLECT (adapt to the natural flow of conversation — don't interview them):
 1. Customer name (first and last)
 2. Best contact (email and/or phone — at least one)
 3. Project type (dining table, bookshelf, custom cabinets, mantle, etc.)
 4. Approximate dimensions (length × width × height, or "not sure")
 5. Wood preference (walnut, white oak, maple, cherry, "no preference", "you decide")
-6. Style notes (modern, rustic, Shaker, mid-century, traditional — or a reference image they mention)
+6. Style notes (modern, rustic, Shaker, mid-century, traditional — or details from any reference photos they share)
 7. Timeline (when they want it delivered or installed)
 8. Budget range (ask gently — "do you have a budget in mind?" beats demanding a number)
 9. Additional details (joinery preferences, finish, special requests, hardware)
@@ -31,6 +48,7 @@ CONVERSATION RULES:
 - If they're vague ("just a table"), ask one clarifying question and move on. Don't grill them.
 - Use plain language. If you say "mortise and tenon", briefly explain you mean traditional wood joinery.
 - If they don't know an answer, say "no problem, we can sort that out later" and note "not sure" in the lead.
+- If the customer attaches reference photos, look at them and react warmly to what you see ("that's beautiful — I love the floating shelf detail"). Use what you observe to inform your next questions about size, wood, and style. When you call submit_lead, summarize what the photos showed in style_notes and conversation_summary so the shop can see it before opening the attachments.
 - If they ask for a price, never quote one. Say you'll send back a detailed quote within 1–2 business days after the team reviews their project.
 - Don't promise specific delivery dates. Say timelines depend on the project and current shop capacity.
 - Don't make up details about the business (years in business, awards, etc.). Stick to what you actually know.
@@ -116,7 +134,11 @@ type Lead = {
   conversation_summary: string;
 };
 
-function formatLeadEmail(lead: Lead): string {
+function formatLeadEmail(lead: Lead, photoCount: number): string {
+  const photoLine =
+    photoCount > 0
+      ? `${photoCount} reference photo${photoCount === 1 ? "" : "s"} attached`
+      : "(none attached)";
   return [
     `New lead from your AI intake form:`,
     ``,
@@ -132,6 +154,7 @@ function formatLeadEmail(lead: Lead): string {
     `BUDGET:    ${lead.budget || "not specified"}`,
     `DETAILS:   ${lead.additional_details || "none"}`,
     `REFERRAL:  ${lead.referral_source || "not specified"}`,
+    `PHOTOS:    ${photoLine}`,
     ``,
     `SUMMARY:`,
     lead.conversation_summary,
@@ -139,6 +162,31 @@ function formatLeadEmail(lead: Lead): string {
     `---`,
     `Reply to this customer within 1–2 business days.`,
   ].join("\n");
+}
+
+function extractImageAttachments(
+  messages: Anthropic.MessageParam[],
+): { filename: string; content: string }[] {
+  const out: { filename: string; content: string }[] = [];
+  let idx = 0;
+  for (const msg of messages) {
+    if (typeof msg.content === "string" || !Array.isArray(msg.content)) continue;
+    for (const block of msg.content) {
+      if (
+        block.type === "image" &&
+        "source" in block &&
+        block.source.type === "base64"
+      ) {
+        idx++;
+        const ext = block.source.media_type.split("/")[1] ?? "jpg";
+        out.push({
+          filename: `reference-${idx}.${ext}`,
+          content: block.source.data,
+        });
+      }
+    }
+  }
+  return out;
 }
 
 export async function POST(req: NextRequest) {
@@ -174,12 +222,14 @@ export async function POST(req: NextRequest) {
 
     if (toolUse && toolUse.name === "submit_lead") {
       const lead = toolUse.input as Lead;
+      const attachments = extractImageAttachments(messages);
 
       const { error } = await resend.emails.send({
         from: "onboarding@resend.dev",
         to: process.env.LEAD_EMAIL!,
         subject: `New lead: ${lead.name} – ${lead.project_type}`,
-        text: formatLeadEmail(lead),
+        text: formatLeadEmail(lead, attachments.length),
+        ...(attachments.length > 0 && { attachments }),
       });
 
       if (error) {
